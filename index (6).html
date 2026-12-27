@@ -58,8 +58,9 @@ footer button{background:none;border:0;color:var(--rosa);font:inherit;cursor:poi
 <div id="secoes"></div>
 <section id="admin" hidden>
  <h2>Área privada</h2>
- <p><button class="btn" id="baixar">Baixar site atualizado</button> <button class="btn sec" id="sair">Sair</button></p>
- <p id="aviso" role="status">As mudanças ficam como rascunho neste navegador. Para o público ver, baixe o site atualizado e substitua o index.html publicado.</p>
+ <label>Chave do GitHub (token)<input type="password" id="token" autocomplete="off"></label>
+ <p><button class="btn" id="publicar">Publicar no site</button> <button class="btn sec" id="baixar">Baixar cópia do site</button> <button class="btn sec" id="sair">Sair</button></p>
+ <p id="aviso" role="status">As mudanças ficam como rascunho neste navegador. Para o público ver, clique em Publicar no site.</p>
  <h3>Sobre mim</h3>
  <textarea id="editSobre" aria-label="Texto sobre mim"></textarea>
  <h3 id="tituloForm">Adicionar item</h3>
@@ -137,7 +138,7 @@ function render(){
 function banco(modo,acao){return new Promise((ok,no)=>{const r=indexedDB.open('portfolio',1);r.onupgradeneeded=()=>r.result.createObjectStore('r');r.onerror=no;r.onsuccess=()=>{const q=acao(r.result.transaction('r',modo).objectStore('r'));q.onsuccess=()=>ok(q.result);q.onerror=no}})}
 async function salvar(){
  dados.rev=Date.now();render();
- try{await banco('readwrite',s=>s.put(dados,'d'));$('#aviso').textContent='Rascunho salvo. Baixe o site atualizado para publicar.'}
+ try{await banco('readwrite',s=>s.put(dados,'d'));$('#aviso').textContent='Rascunho salvo. Clique em Publicar no site para o público ver.'}
  catch{$('#aviso').textContent='Não foi possível salvar o rascunho. Baixe o site antes de fechar a página.'}
 }
 const form=$('#form');
@@ -172,13 +173,14 @@ const pedirLogin=()=>logado?$('#admin').scrollIntoView():$('#login').showModal()
 $('#entrar').onclick=pedirLogin;
 $('#formSenha').onsubmit=async e=>{
  e.preventDefault();
+ await carregado;
  const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode($('#senha').value));
  if([...new Uint8Array(h)].map(b=>b.toString(16).padStart(2,'0')).join('')!==SENHA_HASH){$('#erro').textContent='Senha incorreta.';return}
  try{const r=await banco('readonly',s=>s.get('d'));if(r&&r.rev>dados.rev)dados=r}catch{}
  logado=true;$('#senha').value='';$('#erro').textContent='';$('#login').close();
  $('#admin').hidden=false;$('#editSobre').value=dados.sobre;render();$('#admin').scrollIntoView();
 };
-$('#sair').onclick=()=>location.reload();
+$('#sair').onclick=()=>{try{localStorage.removeItem('gh')}catch{}location.reload()};
 $('#baixar').onclick=()=>{
  dados.sobre=$('#editSobre').value;
  const doc=new DOMParser().parseFromString(ORIGINAL,'text/html');
@@ -186,6 +188,36 @@ $('#baixar').onclick=()=>{
  const url=URL.createObjectURL(new Blob(['<!DOCTYPE html>\n'+doc.documentElement.outerHTML],{type:'text/html'}));
  el('a',{href:url,download:'index.html'}).click();
  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+// banco de dados: arquivo dados.json no repositório
+const API='https://api.github.com/repos/montalvaoanne-ctrl/portif-lio-anne-montalvao-/contents/dados.json';
+let leituraOk=false;
+const carregado=(async()=>{
+ try{
+  const r=await fetch('dados.json',{cache:'no-store'});
+  if(r.ok){const d=await r.json();if(d.rev>=dados.rev){dados=d;render()}}
+  leituraOk=r.ok||r.status===404;
+ }catch{}
+})();
+try{$('#token').value=localStorage.getItem('gh')||''}catch{}
+$('#publicar').onclick=async()=>{
+ const aviso=t=>$('#aviso').textContent=t,token=$('#token').value.trim(),botao=$('#publicar');
+ if(!token)return aviso('Cole a chave do GitHub antes de publicar.');
+ if(!leituraOk)return aviso('Não consegui ler os dados publicados. Recarregue a página e tente de novo.');
+ botao.disabled=true;aviso('Publicando…');
+ try{
+  dados.sobre=$('#editSobre').value;dados.rev=Date.now();
+  const h={Authorization:'Bearer '+token,Accept:'application/vnd.github+json'};
+  const atual=await fetch(API,{headers:h,cache:'no-store'});
+  if(!atual.ok&&atual.status!==404)throw atual.status;
+  const sha=atual.ok?(await atual.json()).sha:undefined;
+  const content=await new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result.split(',')[1]);f.onerror=no;f.readAsDataURL(new Blob([JSON.stringify(dados)]))});
+  const r=await fetch(API,{method:'PUT',headers:h,body:JSON.stringify({message:'Atualiza portfólio',content,sha})});
+  if(!r.ok)throw r.status;
+  try{localStorage.setItem('gh',token)}catch{}
+  aviso('Publicado! O site atualiza em alguns minutos.');
+ }catch(e){aviso('Não foi possível publicar'+(typeof e==='number'?' (erro '+e+')':'')+'. Confira a chave e a internet.')}
+ botao.disabled=false;
 };
 render();
 </script>
